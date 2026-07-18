@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Myntra Order Converter</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root{
+    --ink:#1a1d29;
+    --paper:#eef1f6;
+    --card:#ffffff;
+    --brand:#e11d74;      /* myntra pink */
+    --brand-deep:#b2125a;
+    --ok:#0e8a5f;
+    --warn:#b45309;
+    --err:#c0392b;
+    --line:#d7dce6;
+    --mut:#5b6270;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:"Segoe UI",system-ui,-apple-system,sans-serif;
+    background:var(--paper);
+    color:var(--ink);
+    min-height:100vh;
+    display:flex;align-items:center;justify-content:center;
+    padding:24px;
+  }
+  .app{width:100%;max-width:640px}
+  .head{
+    display:flex;align-items:baseline;gap:12px;margin-bottom:18px;flex-wrap:wrap;
+  }
+  .head h1{
+    font-size:26px;font-weight:800;letter-spacing:-0.5px;
+  }
+  .head h1 .accent{color:var(--brand)}
+  .head .sub{color:var(--mut);font-size:14px}
+  .card{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:14px;
+    padding:26px;
+    box-shadow:0 4px 20px rgba(26,29,41,.06);
+  }
+  .drop{
+    border:2px dashed var(--line);
+    border-radius:12px;
+    padding:44px 20px;
+    text-align:center;
+    cursor:pointer;
+    transition:border-color .15s, background .15s;
+  }
+  .drop:hover,.drop.over{border-color:var(--brand);background:#fdf2f8}
+  .drop .big{font-size:17px;font-weight:600;margin-bottom:6px}
+  .drop .small{color:var(--mut);font-size:13px}
+  .drop .icon{
+    width:52px;height:52px;border-radius:50%;
+    background:#fdf2f8;color:var(--brand);
+    display:inline-flex;align-items:center;justify-content:center;
+    font-size:24px;margin-bottom:14px;
+  }
+  input[type=file]{display:none}
+  .status{
+    margin-top:16px;border-radius:10px;padding:14px 16px;
+    font-size:14px;line-height:1.5;display:none;
+  }
+  .status.show{display:block}
+  .status.ok{background:#e8f7f0;color:var(--ok);border:1px solid #bfe8d6}
+  .status.err{background:#fdeceb;color:var(--err);border:1px solid #f5c9c5}
+  .status.info{background:#eef4ff;color:#2851a3;border:1px solid #ccdcf5}
+  .btn{
+    margin-top:16px;width:100%;
+    background:var(--brand);color:#fff;border:none;
+    padding:15px;border-radius:10px;
+    font-size:16px;font-weight:700;cursor:pointer;
+    display:none;
+    transition:background .15s;
+  }
+  .btn:hover{background:var(--brand-deep)}
+  .btn.show{display:block}
+  .steps{
+    margin-top:18px;color:var(--mut);font-size:13px;line-height:1.9;
+  }
+  .steps b{color:var(--ink)}
+  table.preview{
+    width:100%;border-collapse:collapse;margin-top:16px;font-size:12px;display:none;
+  }
+  table.preview.show{display:table}
+  table.preview th,table.preview td{
+    border:1px solid var(--line);padding:5px 8px;text-align:left;white-space:nowrap;
+    max-width:130px;overflow:hidden;text-overflow:ellipsis;
+  }
+  table.preview th{background:#f6f8fb;font-weight:700}
+  .previewwrap{overflow-x:auto;max-width:100%}
+  .count{font-weight:700;color:var(--brand)}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="head">
+    <h1><span class="accent">Myntra</span> Order Converter</h1>
+    <span class="sub">Booked Orders → Myntra Format</span>
+  </div>
+
+  <div class="card">
+    <label class="drop" id="drop" for="fileInput">
+      <div class="icon">⬆</div>
+      <div class="big">Booked Orders वाली Excel file यहाँ डालें</div>
+      <div class="small">Click करें या file drag करके छोड़ दें (.xlsx)</div>
+    </label>
+    <input type="file" id="fileInput" accept=".xlsx,.xls">
+
+    <div class="status" id="status"></div>
+
+    <div class="previewwrap">
+      <table class="preview" id="preview"></table>
+    </div>
+
+    <button class="btn" id="dlBtn">⬇ Myntra Format file download करें</button>
+
+    <div class="steps">
+      <b>कैसे काम करता है:</b><br>
+      1. "Booked Orders" sheet वाली Excel upload करें<br>
+      2. Converter अपने आप columns को Myntra format में map कर देगा<br>
+      3. Download बटन दबाकर तैयार file ले लें
+    </div>
+  </div>
+</div>
+
+<script>
+const REQUIRED = ['Order ID','datePlaced','sellerCode','docket no.','Logistic Partner',
+  'Customer Name','Item SKUs Code','Qty','Unit Item Price','*Shipping City','*Shipping State','GSTIN'];
+
+const OUT_HEADERS = ['Customer Name','sellerCode','GSTIN','*Shipping City','*Shipping State','Zone',
+  'Order ID','datePlaced','Qty','Order ID','Qty','Dispatch Date','Unit Item Price','LF FEE',
+  'Serial No Start','Serial No End','Item SKUs Code','Short SKU','docket no.','Logistic Partner','Shipment Status'];
+
+let convertedRows = null;
+
+const drop = document.getElementById('drop');
+const fileInput = document.getElementById('fileInput');
+const statusEl = document.getElementById('status');
+const dlBtn = document.getElementById('dlBtn');
+const previewEl = document.getElementById('preview');
+
+function setStatus(msg, type){
+  statusEl.className = 'status show ' + type;
+  statusEl.innerHTML = msg;
+}
+
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => {
+  e.preventDefault(); drop.classList.remove('over');
+  if(e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', e => {
+  if(e.target.files.length) handleFile(e.target.files[0]);
+});
+
+function handleFile(file){
+  convertedRows = null;
+  dlBtn.classList.remove('show');
+  previewEl.classList.remove('show');
+  setStatus('File पढ़ी जा रही है…','info');
+
+  const reader = new FileReader();
+  reader.onload = function(ev){
+    try{
+      const wb = XLSX.read(new Uint8Array(ev.target.result), {type:'array', cellDates:true});
+
+      // Find the sheet that has the needed headers (prefer "Booked Orders")
+      let ws = null, sheetName = null;
+      const candidates = wb.SheetNames.slice();
+      // try named sheet first
+      const idx = candidates.findIndex(n => n.toLowerCase().includes('booked'));
+      if(idx > -1){ candidates.unshift(candidates.splice(idx,1)[0]); }
+
+      for(const name of candidates){
+        const sheet = wb.Sheets[name];
+        const hdr = XLSX.utils.sheet_to_json(sheet, {header:1, range:0})[0] || [];
+        const found = REQUIRED.filter(h => hdr.includes(h)).length;
+        if(found >= 8){ ws = sheet; sheetName = name; break; }
+      }
+
+      if(!ws){
+        setStatus('❌ इस file में "Booked Orders" जैसा data नहीं मिला। Check करें कि सही file upload की है (जिसमें Order ID, datePlaced, sellerCode, Customer Name जैसे columns हों)।','err');
+        return;
+      }
+
+      const data = XLSX.utils.sheet_to_json(ws, {defval:'', raw:true, cellDates:true});
+      if(data.length === 0){
+        setStatus('❌ Sheet "' + sheetName + '" में कोई data rows नहीं मिलीं।','err');
+        return;
+      }
+
+      convertedRows = data
+        .filter(r => String(r['Order ID']||'').trim() !== '')
+        .map(r => ([
+          r['Customer Name'] ?? '',
+          r['sellerCode'] ?? '',
+          r['GSTIN'] ?? '',
+          r['*Shipping City'] ?? '',
+          r['*Shipping State'] ?? '',
+          '',                          // Zone
+          r['Order ID'] ?? '',
+          r['datePlaced'] ?? '',
+          r['Qty'] ?? '',
+          r['Order ID'] ?? '',         // repeated
+          r['Qty'] ?? '',              // repeated
+          '',                          // Dispatch Date
+          r['Unit Item Price'] ?? '',
+          '',                          // LF FEE
+          '',                          // Serial No Start
+          '',                          // Serial No End
+          r['Item SKUs Code'] ?? '',
+          '',                          // Short SKU
+          r['docket no.'] ?? '',
+          r['Logistic Partner'] ?? '',
+          'shipped'
+        ]));
+
+      setStatus('✅ <span class="count">' + convertedRows.length + '</span> orders convert हो गए (sheet: "' + sheetName + '"). नीचे preview देखें और download करें।','ok');
+      renderPreview();
+      dlBtn.classList.add('show');
+    }catch(err){
+      console.error(err);
+      setStatus('❌ File पढ़ने में error आया: ' + err.message,'err');
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function renderPreview(){
+  const showCols = [0,6,7,8,16,18,19,20]; // key columns for preview
+  let html = '<tr>' + showCols.map(i => '<th>'+OUT_HEADERS[i]+'</th>').join('') + '</tr>';
+  convertedRows.slice(0,5).forEach(row => {
+    html += '<tr>' + showCols.map(i => {
+      let v = row[i];
+      if(v instanceof Date) v = fmtDate(v);
+      return '<td>'+ (v===''||v==null ? '&nbsp;' : String(v)) +'</td>';
+    }).join('') + '</tr>';
+  });
+  if(convertedRows.length > 5){
+    html += '<tr><td colspan="'+showCols.length+'" style="text-align:center;color:#888">… और '+(convertedRows.length-5)+' rows</td></tr>';
+  }
+  previewEl.innerHTML = html;
+  previewEl.classList.add('show');
+}
+
+function fmtDate(d){
+  const dd = String(d.getDate()).padStart(2,'0');
+  const mm = String(d.getMonth()+1).padStart(2,'0');
+  return dd+'/'+mm+'/'+d.getFullYear();
+}
+
+dlBtn.addEventListener('click', () => {
+  if(!convertedRows) return;
+
+  const aoa = [OUT_HEADERS, ...convertedRows];
+  const ws = XLSX.utils.aoa_to_sheet(aoa, {cellDates:true});
+
+  // date format for datePlaced column (H)
+  const range = XLSX.utils.decode_range(ws['!ref']);
+  for(let R = 1; R <= range.e.r; R++){
+    const cell = ws[XLSX.utils.encode_cell({r:R, c:7})];
+    if(cell && cell.t === 'd'){ cell.z = 'dd/mm/yyyy'; }
+  }
+
+  // column widths
+  ws['!cols'] = [
+    {wch:20},{wch:10},{wch:17},{wch:14},{wch:16},{wch:7},
+    {wch:16},{wch:12},{wch:7},{wch:16},{wch:7},{wch:13},
+    {wch:13},{wch:8},{wch:14},{wch:13},{wch:26},{wch:10},
+    {wch:14},{wch:16},{wch:14}
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+  XLSX.writeFile(wb, 'myntra_format_converted.xlsx');
+});
+</script>
+</body>
+</html>
